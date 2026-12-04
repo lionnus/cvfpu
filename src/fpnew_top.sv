@@ -111,6 +111,11 @@ module fpnew_top #(
   // -------------------------
   for (genvar opgrp = 0; opgrp < int'(NUM_OPGROUPS); opgrp++) begin : gen_operation_groups
     localparam int unsigned NUM_OPS = fpnew_pkg::num_operands(fpnew_pkg::opgroup_e'(opgrp));
+    // Under DISTRIBUTED the cast keeps a ripple chain that retiming cannot cut.
+    localparam fpnew_pkg::pipe_config_t PIPE_CONFIG =
+        (fpnew_pkg::opgroup_e'(opgrp) == fpnew_pkg::CONV
+         && Implementation.PipeConfig == fpnew_pkg::DISTRIBUTED) ? fpnew_pkg::BEFORE
+                                                                 : Implementation.PipeConfig;
 
     logic in_valid;
     logic [NUM_FORMATS-1:0][NUM_OPS-1:0] input_boxed;
@@ -134,7 +139,7 @@ module fpnew_top #(
       .MxIntFmtMask  ( Features.MxIntFmtMask           ),
       .FmtPipeRegs   ( Implementation.PipeRegs[opgrp]  ),
       .FmtUnitTypes  ( Implementation.UnitTypes[opgrp] ),
-      .PipeConfig    ( Implementation.PipeConfig       ),
+      .PipeConfig    ( PIPE_CONFIG                     ),
       .TagType       ( TagType                         ),
       .TrueSIMDClass ( TrueSIMDClass                   ),
       .PaceFeatures  ( PaceFeatures                    ),

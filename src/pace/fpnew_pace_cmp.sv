@@ -42,7 +42,8 @@ module fpnew_pace_cmp #(
   output logic                      busy_o
 );
 
-  localparam int unsigned NumInpRegs = (PipeConfig == fpnew_pkg::BEFORE)  ? PipeEnable : 0;
+  localparam int unsigned NumInpRegs = (PipeConfig == fpnew_pkg::BEFORE
+                                     || PipeConfig == fpnew_pkg::DISTRIBUTED) ? PipeEnable : 0;
   localparam int unsigned NumOutRegs = (PipeConfig == fpnew_pkg::AFTER
                                      || PipeConfig == fpnew_pkg::INSIDE) ? PipeEnable : 0;
 

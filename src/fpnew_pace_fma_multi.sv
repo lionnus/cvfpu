@@ -26,6 +26,8 @@ module fpnew_pace_fma_multi #(
   parameter int unsigned                PaceManOff    = 0,
   parameter type                        TagType       = logic,
   parameter type                        AuxType       = logic,
+  // A non-PACE op passes the partition registers, so at degree 1 ops leave in issue order.
+  parameter logic                       PaceBypass    = 1'b0,
   localparam int unsigned               Parts         = PaceFeat.PaceParts,
   localparam int unsigned               Degrees       = PaceFeat.PaceDegree,
   localparam int unsigned               Eps           = PaceFeat.PaceEps,
@@ -107,11 +109,24 @@ module fpnew_pace_fma_multi #(
   } inv_tag_t;
 
   typedef struct packed {
+    logic valid;
+    logic [2:0][Width-1:0] operands;
+    logic [NumFormats-1:0][2:0] is_boxed;
+    fpnew_pkg::roundmode_e rnd_mode;
+    fpnew_pkg::operation_e op;
+    logic op_mod;
+    fpnew_pkg::fp_format_e dst_fmt;
+  } bypass_t;
+
+  localparam int unsigned BypBits = PaceBypass ? $bits(bypass_t) : 1;
+
+  typedef struct packed {
     TagType user_tag;
     inv_tag_t inv_tag;
     logic mask;
     AuxType aux;
     fpnew_pkg::fp_format_e src_fmt;
+    logic [BypBits-1:0] bypass;
   } part_tag_t;
 
   typedef struct packed {
@@ -181,6 +196,8 @@ module fpnew_pace_fma_multi #(
   part_tag_t ptag_in, ptag_out;
   logic horn_fb;
   logic horn_act;
+  bypass_t byp;
+  logic byp_out;
   logic pace_op;
   logic pwpa_op;
   logic inv_op;
@@ -236,6 +253,24 @@ module fpnew_pace_fma_multi #(
   assign ptag_in.mask        = mask_i;
   assign ptag_in.aux         = aux_i;
   assign ptag_in.src_fmt     = src_fmt_i;
+  if (PaceBypass) begin : gen_bypass
+    bypass_t byp_in;
+    assign byp_in = !pace_op ? '{
+      valid:    1'b1,
+      operands: operands_i,
+      is_boxed: is_boxed_i,
+      rnd_mode: rnd_mode_i,
+      op:       op_i,
+      op_mod:   op_mod_i,
+      dst_fmt:  dst_fmt_i
+    } : '0;
+    assign ptag_in.bypass = byp_in;
+    assign byp            = ptag_out.bypass;
+  end else begin : gen_no_bypass
+    assign ptag_in.bypass = '0;
+    assign byp            = '0;
+  end
+  assign byp_out = PaceBypass && pout_vld && byp.valid && !horn_fb;
 
   assign pwpa_op = (op_i == fpnew_pkg::PWPA);
   assign inv_op = (op_i == fpnew_pkg::PACE_INV);
@@ -283,7 +318,7 @@ module fpnew_pace_fma_multi #(
     in_tag.user_tag = tag_i;
     in_tag.degree = 1;
     in_tag.part_id = part_idx;
-    in_tag.active = horn_act;
+    in_tag.active = horn_act && !byp_out;
 
     if (horn_act) begin
       in_tag.user_tag = ptag_out.user_tag;
@@ -309,14 +344,14 @@ module fpnew_pace_fma_multi #(
     fma_in_mask    = mask_i;
     fma_in_aux     = aux_i;
     fma_is_boxed   = is_boxed_i;
-    fma_in_valid   = pace_op ? 1'b0 : in_valid_i;
+    fma_in_valid   = (pace_op || PaceBypass) ? 1'b0 : in_valid_i;
     fma_rdy        = out_ready_i;
     in_ready_o     = fma_in_ready;
     out_valid_o    = fma_vld;
     pin_vld        = 1'b0;
     pout_rdy       = 1'b0;
 
-    if (pace_op) begin
+    if (pace_op || PaceBypass) begin
       in_ready_o = pin_rdy;
       pin_vld = in_valid_i;
     end
@@ -335,6 +370,15 @@ module fpnew_pace_fma_multi #(
       pout_rdy = fma_in_ready;
     end
 
+    if (byp_out) begin
+      fma_round_mode = byp.rnd_mode;
+      fma_op = byp.op;
+      fma_op_mod = byp.op_mod;
+      fma_ops_in = byp.operands;
+      fma_dst_fmt = byp.dst_fmt;
+      fma_is_boxed = byp.is_boxed;
+    end
+
     if (horn_fb) begin
       fma_ops_in = horn_ops;
       fma_src_fmt = pace_fmt;
@@ -349,7 +393,7 @@ module fpnew_pace_fma_multi #(
       pout_rdy = 1'b0;
     end
 
-    if (!pace_op && (part_inflight | (|inflight_q) | horn_fb)) begin
+    if (!PaceBypass && !pace_op && (part_inflight | (|inflight_q) | horn_fb)) begin
       in_ready_o = 1'b0;
     end
   end
